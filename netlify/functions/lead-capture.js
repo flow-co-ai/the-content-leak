@@ -39,10 +39,10 @@ exports.handler = async function (event) {
 
     const rawSource       = utm_source || body.source || null;
     const normalizedSource = normalizeSource(rawSource);
-    // Fall back to "meta" only if we don't recognise the source label
+    // Fall back to "unknown" for any source not in the allowed label set
     const sourceLabel = (normalizedSource && SOURCE_LABELS.has(normalizedSource))
       ? normalizedSource
-      : (normalizedSource || "direct");
+      : "unknown";
 
     const fullName = [first_name, last_name].filter(Boolean).join(" ") || email || "unknown";
 

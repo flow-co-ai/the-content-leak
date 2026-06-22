@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Content Leak — Flow Co</title>
+  <meta name="description" content="Most clinics let revenue leak out before it counts. Watch where one hundred patients go.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,600&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #0f0f0d; overflow: hidden; }
+
+    @keyframes leakBounce {
+      0%, 100% { transform: translateX(-50%) translateY(0); opacity: .5; }
+      50%       { transform: translateX(-50%) translateY(7px); opacity: 1; }
+    }
+    @keyframes sheetUp {
+      from { transform: translateY(100%); opacity: 0; }
+      to   { transform: translateY(0);    opacity: 1; }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+
+    .leak-scroller { scrollbar-width: none; }
+    .leak-scroller::-webkit-scrollbar { display: none; }
+    :focus-visible { outline: 2px solid #c9d29a; outline-offset: 4px; border-radius: 6px; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .leak-chevron { animation: none !important; }
+    }
+
+    /* ── Capture overlay ── */
+    #capture-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(15,15,13,0.72);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      align-items: flex-end;
+      justify-content: center;
+    }
+    #capture-overlay.open { display: flex; animation: fadeIn 0.25s ease; }
+
+    #capture-sheet {
+      background: #1a1a17;
+      border: 1px solid rgba(237,235,223,0.1);
+      border-radius: 24px 24px 0 0;
+      padding: 32px 24px 44px;
+      width: 100%;
+      max-width: 500px;
+      position: relative;
+      animation: sheetUp 0.35s cubic-bezier(0.32,0.72,0,1);
+    }
+    @media (min-width: 600px) {
+      #capture-overlay { align-items: center; }
+      #capture-sheet {
+        border-radius: 24px;
+        padding: 40px 36px 44px;
+        margin: 0 20px;
+        animation: fadeIn 0.25s ease;
+      }
+    }
+
+    #capture-close {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(237,235,223,0.07);
+      color: rgba(237,235,223,0.55);
+      font-size: 15px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Hanken Grotesk', sans-serif;
+      transition: background 0.2s;
+    }
+    #capture-close:hover { background: rgba(237,235,223,0.13); }
+
+    #capture-sheet h2 {
+      font-family: 'Bodoni Moda', serif;
+      font-weight: 500;
+      font-size: clamp(22px, 5.5vw, 28px);
+      line-height: 1.1;
+      color: #edebdf;
+      margin: 0 32px 10px 0;
+      letter-spacing: -0.01em;
+    }
+    #capture-sheet p {
+      font-size: 14px;
+      line-height: 1.55;
+      color: rgba(237,235,223,0.52);
+      margin: 0 0 24px;
+    }
+
+    .capture-form { display: flex; flex-direction: column; gap: 12px; }
+
+    .name-row { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 480px) { .name-row { grid-template-columns: 1fr 1fr; } }
+
+    .capture-form input[type="text"],
+    .capture-form input[type="email"],
+    .capture-form input[type="tel"] {
+      width: 100%;
+      background: rgba(237,235,223,0.05);
+      border: 1px solid rgba(237,235,223,0.12);
+      border-radius: 999px;
+      padding: 14px 20px;
+      font-family: 'Hanken Grotesk', sans-serif;
+      font-size: 15px;
+      color: #edebdf;
+      outline: none;
+      transition: border-color 0.2s;
+      -webkit-appearance: none;
+    }
+    .capture-form input::placeholder { color: rgba(237,235,223,0.32); }
+    .capture-form input:focus { border-color: rgba(146,155,105,0.55); }
+    .capture-form input.field-error { border-color: rgba(199,91,63,0.6); }
+
+    .consent-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 2px 0;
+    }
+    .consent-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+      margin-top: 1px;
+      accent-color: #929b69;
+      cursor: pointer;
+    }
+    .consent-row label {
+      font-size: 12px;
+      line-height: 1.55;
+      color: rgba(237,235,223,0.42);
+      cursor: pointer;
+      font-family: 'Hanken Grotesk', sans-serif;
+    }
+
+    #form-error {
+      font-size: 12.5px;
+      color: rgba(199,91,63,0.9);
+      display: none;
+      padding: 0 4px;
+    }
+    #form-error.visible { display: block; }
+
+    .capture-submit {
+      display: block;
+      width: 100%;
+      padding: 18px;
+      border-radius: 16px;
+      border: none;
+      background: linear-gradient(180deg, #a3ad77, #929b69);
+      color: #14140f;
+      font-family: 'Hanken Grotesk', sans-serif;
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      box-shadow:
+        0 0 36px rgba(146,155,105,0.5),
+        0 1px 0 rgba(242,237,132,0.4) inset,
+        0 0 0 1px rgba(237,235,223,0.16) inset;
+      transition: opacity 0.2s;
+      margin-top: 4px;
+    }
+    .capture-submit:hover:not(:disabled) { opacity: 0.88; }
+    .capture-submit:disabled { opacity: 0.45; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+
+<div id="leak-root" style="position:fixed;inset:0;overflow:hidden;font-family:'Hanken Grotesk',sans-serif;background:radial-gradient(125% 78% at 50% 6%, rgba(146,155,105,0.11), rgba(15,15,13,0) 54%), radial-gradient(100% 95% at 50% 118%, rgba(146,155,105,0.06), rgba(15,15,13,0) 50%), radial-gradient(140% 120% at 50% 50%, rgba(26,26,23,0.9), #0f0f0d 80%)">
+
+  <canvas id="leak-canvas" style="position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0"></canvas>
+
+  <div id="leak-scroller" class="leak-scroller" tabindex="0" aria-label="The Leak. Scroll to move one hundred patients through the journey." style="position:absolute;inset:0;z-index:1;overflow-y:scroll;overflow-x:hidden;scroll-snap-type:y mandatory;-webkit-overflow-scrolling:touch">
+
+    <section data-prose data-section="0" style="height:100svh;width:100%;scroll-snap-align:start;position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:0 34px;will-change:transform,opacity">
+      <div style="font-size:11px;font-weight:500;letter-spacing:0.32em;text-transform:uppercase;color:rgba(237,235,223,0.45);margin-bottom:30px">Flow Co &middot; For Clinic Owners</div>
+      <div style="font-family:'Bodoni Moda',serif;font-weight:500;font-size:clamp(42px,13.5vw,64px);line-height:1.02;color:#edebdf;letter-spacing:-0.01em">Content is money.</div>
+      <div style="margin-top:24px;max-width:300px;font-size:16px;line-height:1.58;color:rgba(237,235,223,0.62);text-wrap:balance">Most clinics let it leak out before it counts. Here are one hundred patients. Watch where they go.</div>
+      <div class="leak-chevron" style="position:absolute;bottom:6%;left:50%;display:flex;flex-direction:column;align-items:center;gap:9px;animation:leakBounce 2.2s ease-in-out infinite">
+        <span style="font-size:10px;font-weight:500;letter-spacing:0.3em;text-transform:uppercase;color:rgba(237,235,223,0.42)">Scroll</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(237,235,223,0.55)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+    </section>
+
+    <section data-prose data-section="1" style="height:100svh;width:100%;scroll-snap-align:start;position:relative;will-change:transform,opacity">
+      <div style="position:absolute;top:6.5%;left:0;right:0;text-align:center;font-size:11px;font-weight:500;letter-spacing:0.3em;text-transform:uppercase;color:rgba(237,235,223,0.45)">01 &middot; Get Found</div>
+      <div style="position:absolute;bottom:11%;left:0;right:0;padding:0 32px;text-align:center">
+        <div style="font-size:20px;line-height:1.4;color:rgba(237,235,223,0.92);text-wrap:balance;margin-bottom:13px">Strangers, scrolling. Everyone who could become a patient.</div>
+        <div style="font-size:14.5px;line-height:1.5;color:rgba(237,235,223,0.55);text-wrap:balance">It starts with <span style="color:#a6b07a;font-weight:600">content</span> that shows up where they already are.</div>
+      </div>
+    </section>
+
+    <section data-prose data-section="2" style="height:100svh;width:100%;scroll-snap-align:start;position:relative;will-change:transform,opacity">
+      <div style="position:absolute;top:6.5%;left:0;right:0;text-align:center;font-size:11px;font-weight:500;letter-spacing:0.3em;text-transform:uppercase;color:rgba(237,235,223,0.45)">02 &middot; Earn Trust</div>
+      <div style="position:absolute;bottom:11%;left:0;right:0;padding:0 32px;text-align:center">
+        <div style="font-size:13px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#c75b3f;margin-bottom:15px">42 left here</div>
+        <div style="font-size:20px;line-height:1.4;color:rgba(237,235,223,0.92);text-wrap:balance;margin-bottom:13px">They went to read your reviews and never came back.</div>
+        <div style="font-size:14.5px;line-height:1.5;color:rgba(237,235,223,0.55);text-wrap:balance"><span style="color:#a6b07a;font-weight:600">Plug it</span> with proof. Patient stories and before and afters.</div>
+      </div>
+    </section>
+
+    <section data-prose data-section="3" style="height:100svh;width:100%;scroll-snap-align:start;position:relative;will-change:transform,opacity">
+      <div style="position:absolute;top:6.5%;left:0;right:0;text-align:center;font-size:11px;font-weight:500;letter-spacing:0.3em;text-transform:uppercase;color:rgba(237,235,223,0.45)">03 &middot; Capture the Lead</div>
+      <div style="position:absolute;bottom:11%;left:0;right:0;padding:0 32px;text-align:center">
+        <div style="font-size:13px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#c75b3f;margin-bottom:15px">24 left here</div>
+        <div style="font-size:20px;line-height:1.4;color:rgba(237,235,223,0.92);text-wrap:balance;margin-bottom:13px">Interested, but nothing gave them a reason to act.</div>
+        <div style="font-size:14.5px;line-height:1.5;color:rgba(237,235,223,0.55);text-wrap:balance"><span style="color:#a6b07a;font-weight:600">Plug it</span> with a clear next step. One offer, one form.</div>
+      </div>
+    </section>
+
+    <section data-prose data-section="4" style="height:100svh;width:100%;scroll-snap-align:start;position:relative;will-change:transform,opacity">
+      <div style="position:absolute;top:6.5%;left:0;right:0;text-align:center;font-size:11px;font-weight:500;letter-spacing:0.3em;text-transform:uppercase;color:rgba(237,235,223,0.45)">04 &middot; Show Up</div>
+      <div style="position:absolute;bottom:11%;left:0;right:0;padding:0 32px;text-align:center">
+        <div style="font-size:13px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#c75b3f;margin-bottom:15px">13 left here</div>
+        <div style="font-size:20px;line-height:1.4;color:rgba(237,235,223,0.92);text-wrap:balance;margin-bottom:13px">They booked, then the nerves and the silence won.</div>
+        <div style="font-size:14.5px;line-height:1.5;color:rgba(237,235,223,0.55);text-wrap:balance"><span style="color:#a6b07a;font-weight:600">Plug it</span> with a 30-second what-to-expect clip the day before.</div>
+      </div>
+    </section>
+
+    <section data-prose data-section="5" style="height:100svh;width:100%;scroll-snap-align:start;position:relative;will-change:transform,opacity">
+      <div style="position:absolute;top:6.5%;left:0;right:0;text-align:center;font-size:11px;font-weight:500;letter-spacing:0.3em;text-transform:uppercase;color:rgba(237,235,223,0.45)">05 &middot; Come Back</div>
+      <div style="position:absolute;bottom:11%;left:0;right:0;padding:0 32px;text-align:center">
+        <div style="font-size:13px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#c75b3f;margin-bottom:15px">15 left here</div>
+        <div style="font-size:20px;line-height:1.4;color:rgba(237,235,223,0.92);text-wrap:balance;margin-bottom:13px">The visit went fine. Then they forgot you existed.</div>
+        <div style="font-size:14.5px;line-height:1.5;color:rgba(237,235,223,0.55);text-wrap:balance"><span style="color:#a6b07a;font-weight:600">Plug it</span> with a reason to return before they drift.</div>
+      </div>
+    </section>
+
+    <section data-prose data-section="6" style="height:100svh;width:100%;scroll-snap-align:start;position:relative;will-change:transform,opacity">
+      <div id="leak-sum" style="position:absolute;top:72%;left:0;right:0;padding:0 38px;text-align:center;font-size:16px;line-height:1.55;color:rgba(237,235,223,0.78);text-wrap:balance">Six of one hundred made it all the way back. You do not have a leads problem. You have holes.</div>
+    </section>
+
+  </div><!-- /scroller -->
+
+  <div id="leak-numlayer" style="position:absolute;left:0;right:0;top:55%;transform:translateY(-50%);z-index:3;pointer-events:none;text-align:center;opacity:0">
+    <div id="leak-num" style="font-family:'Bodoni Moda',serif;font-weight:500;font-size:clamp(72px,27vw,124px);line-height:0.9;color:#edebdf;letter-spacing:-0.01em;text-shadow:0 0 40px rgba(146,155,105,0.34)">100</div>
+    <div style="width:32px;height:2px;margin:20px auto 0;background:#929b69;border-radius:2px;box-shadow:0 0 12px rgba(146,155,105,0.85)"></div>
+    <div id="leak-cap" style="margin-top:15px;font-size:12px;font-weight:500;letter-spacing:0.3em;text-transform:uppercase;color:#929b69">found you</div>
+  </div>
+
+  <div id="leak-toggle" role="group" aria-label="View mode" style="position:absolute;top:4.6%;left:50%;transform:translateX(-50%);z-index:4;opacity:0;pointer-events:none;display:flex;gap:4px;padding:5px;border-radius:999px;background:rgba(26,26,23,0.72);border:1px solid rgba(237,235,223,0.12);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)">
+    <button id="leak-drop" type="button" aria-pressed="true" style="font-family:'Hanken Grotesk',sans-serif;font-size:15px;font-weight:500;padding:11px 26px;border:none;border-radius:999px;cursor:pointer;transition:background .35s,color .35s,box-shadow .35s;background:#929b69;color:#14140f;box-shadow:0 0 22px rgba(146,155,105,0.6)">Drop-off</button>
+    <button id="leak-rec" type="button" aria-pressed="false" style="font-family:'Hanken Grotesk',sans-serif;font-size:15px;font-weight:500;padding:11px 26px;border:none;border-radius:999px;cursor:pointer;transition:background .35s,color .35s,box-shadow .35s;background:transparent;color:rgba(237,235,223,0.55);box-shadow:none">Recovery</button>
+  </div>
+
+  <div id="leak-cta" style="position:absolute;bottom:4%;left:50%;transform:translateX(-50%);width:86%;max-width:360px;z-index:4;opacity:0;pointer-events:none">
+    <button id="leak-cta-btn" type="button" style="display:block;width:100%;text-align:center;padding:18px;border-radius:16px;background:linear-gradient(180deg,#a3ad77,#929b69);color:#14140f;font-weight:600;font-size:16px;letter-spacing:0.01em;border:none;cursor:pointer;box-shadow:0 0 36px rgba(146,155,105,0.5),0 1px 0 rgba(242,237,132,0.4) inset,0 0 0 1px rgba(237,235,223,0.16) inset;font-family:'Hanken Grotesk',sans-serif">See how the gaps get closed</button>
+  </div>
+
+</div><!-- /leak-root -->
+
+
+<!-- ── Capture sheet ── -->
+<div id="capture-overlay" role="dialog" aria-modal="true" aria-labelledby="capture-title">
+  <div id="capture-sheet">
+    <button id="capture-close" aria-label="Close">&#x2715;</button>
+    <h2 id="capture-title">See how the gaps get closed.</h2>
+    <p>Tell us where to reach you and we'll take you straight there.</p>
+    <form id="capture-form" class="capture-form" novalidate>
+      <div class="name-row">
+        <input type="text" name="first_name" placeholder="First name" required autocomplete="given-name">
+        <input type="text" name="last_name"  placeholder="Last name"  required autocomplete="family-name">
+      </div>
+      <input type="email" name="email" placeholder="you@yourclinic.com" required autocomplete="email">
+      <input type="tel"   name="phone" placeholder="Phone number"        required autocomplete="tel">
+      <div class="consent-row">
+        <input type="checkbox" id="sms_consent" name="sms_consent" required>
+        <label for="sms_consent">I agree to receive text messages from Flow Company about my request. Msg &amp; data rates may apply. Reply STOP to opt out.</label>
+      </div>
+      <div id="form-error" role="alert"></div>
+      <button type="submit" class="capture-submit">Show me how</button>
+    </form>
+  </div>
+</div>
+
+
+<script>
+(function () {
+  'use strict';
+
+  // ─── UTM helpers ───────────────────────────────────────────────────────────
+  function getUTMs() {
+    var p = new URLSearchParams(window.location.search);
+    return {
+      utm_source:   p.get('utm_source')   || '',
+      utm_medium:   p.get('utm_medium')   || '',
+      utm_campaign: p.get('utm_campaign') || '',
+      utm_content:  p.get('utm_content')  || '',
+      utm_term:     p.get('utm_term')     || ''
+    };
+  }
+
+  function routeToClinic(utms) {
+    var base = 'https://flowco.ai/clinics';
+    var parts = [];
+    if (utms.utm_source)   parts.push('utm_source='   + encodeURIComponent(utms.utm_source));
+    if (utms.utm_medium)   parts.push('utm_medium='   + encodeURIComponent(utms.utm_medium));
+    if (utms.utm_campaign) parts.push('utm_campaign=' + encodeURIComponent(utms.utm_campaign));
+    if (utms.utm_content)  parts.push('utm_content='  + encodeURIComponent(utms.utm_content));
+    if (utms.utm_term)     parts.push('utm_term='     + encodeURIComponent(utms.utm_term));
+    window.location.href = base + (parts.length ? '?' + parts.join('&') : '');
+  }
+
+  // ─── Animation ─────────────────────────────────────────────────────────────
+  function byId(id) { return document.getElementById(id); }
+  function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+  function mix(a, b, t) {
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  }
+
+  var tries = 0;
+
+  function boot() {
+    try {
+      var cv = byId('leak-canvas'), sc = byId('leak-scroller');
+      if (!cv || !sc) { if (tries++ < 600) requestAnimationFrame(boot); return; }
+      if (window.__leakBooted) return;
+      window.__leakBooted = true;
+
+      var ctx = cv.getContext('2d');
+      var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      var CREAM = [237,235,223], SAGE = [146,155,105], TERRA = [199,91,63];
+      var GLOW = 1, SPARKS = true;
+      var counts = [100,100,58,34,21,6,6];
+      var caps   = ['','found you','still with you','still with you','still with you','still with you','made it back'];
+      var mode = 'drop', cur = 100;
+
+      var num      = byId('leak-num'),
+          cap      = byId('leak-cap'),
+          numLayer = byId('leak-numlayer'),
+          toggle   = byId('leak-toggle'),
+          cta      = byId('leak-cta'),
+          dropBtn  = byId('leak-drop'),
+          recBtn   = byId('leak-rec'),
+          sum      = byId('leak-sum');
+      var proseEls = [].slice.call(sc.querySelectorAll('[data-prose]'));
+
+      // build dot grid
+      var dots = [], idx = 0;
+      for (var r = 0; r < 10; r++) {
+        for (var c = 0; c < 10; c++) {
+          dots.push({
+            r: r, c: c, idx: idx++,
+            dx:  Math.random() * 2 - 1,
+            f:   Math.random(),
+            sx0: Math.random() * 2 - 1,
+            sx1: Math.random() * 2 - 1,
+            score: r * 6 + c * 4 + (Math.random() * 10 - 5)
+          });
+        }
+      }
+      dots.sort(function(a, b) { return a.score - b.score; });
+      dots.forEach(function(d, i) { d.rank = i + 1; });
+
+      var vw, vh, secH, spacing, dotR;
+
+      function resize() {
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        vw = window.innerWidth; vh = window.innerHeight;
+        var sec = sc.querySelector('section');
+        secH = sec ? sec.offsetHeight : vh;
+        cv.width  = Math.round(vw * dpr);
+        cv.height = Math.round(vh * dpr);
+        cv.style.width  = vw + 'px';
+        cv.style.height = vh + 'px';
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        var fieldW = Math.min(vw * 0.74, 300);
+        spacing = fieldW / 9;
+        var left = (vw - fieldW) / 2, top = secH * 0.13;
+        dotR = Math.max(2.2, spacing * 0.12);
+        for (var i = 0; i < dots.length; i++) {
+          var d = dots[i];
+          d.x0 = left + d.c * spacing;
+          d.y0 = top  + d.r * spacing;
+        }
+      }
+
+      function survAt(p) {
+        if (p <= 0) return 100;
+        if (p >= 6) return 6;
+        var i = Math.floor(p), f = p - i;
+        f = f * f * (3 - 2 * f);
+        return counts[i] + (counts[i + 1] - counts[i]) * f;
+      }
+
+      function applyToggle() {
+        function on(el)  { el.style.background = '#929b69'; el.style.color = '#14140f'; el.style.boxShadow = '0 0 22px rgba(146,155,105,0.6)'; el.setAttribute('aria-pressed','true');  }
+        function off(el) { el.style.background = 'transparent'; el.style.color = 'rgba(237,235,223,0.55)'; el.style.boxShadow = 'none'; el.setAttribute('aria-pressed','false'); }
+        if (mode === 'drop') { on(dropBtn); off(recBtn); } else { off(dropBtn); on(recBtn); }
+      }
+
+      function setSummary() {
+        sum.textContent = mode === 'recovery'
+          ? 'Forty-nine, from the same one hundred. This is what closing the gaps looks like.'
+          : 'Six of one hundred made it all the way back. You do not have a leads problem. You have holes.';
+      }
+
+      if (dropBtn) dropBtn.addEventListener('click', function() { mode = 'drop';     applyToggle(); setSummary(); });
+      if (recBtn)  recBtn.addEventListener('click',  function() { mode = 'recovery'; applyToggle(); setSummary(); });
+
+      function drawDot(x, y, rad, core, glow, a, blur) {
+        if (a <= 0 || rad <= 0) return;
+        ctx.shadowColor = 'rgba(' + (glow[0]|0) + ',' + (glow[1]|0) + ',' + (glow[2]|0) + ',' + (a * 0.9) + ')';
+        ctx.shadowBlur  = blur;
+        ctx.fillStyle   = 'rgba(' + (core[0]|0) + ',' + (core[1]|0) + ',' + (core[2]|0) + ',' + a + ')';
+        ctx.beginPath();
+        ctx.arc(x, y, rad, 0, 6.2832);
+        ctx.fill();
+      }
+
+      function draw(S, t) {
+        ctx.clearRect(0, 0, vw, vh);
+        var SP = 10, fallBase = secH;
+        ctx.globalCompositeOperation = 'lighter';
+
+        for (var i = 0; i < dots.length; i++) {
+          var d = dots[i];
+          var l = (d.rank - S) / SP;
+          l = l < 0 ? 0 : l > 1 ? 1 : l;
+
+          if (l <= 0) {
+            var a = 1, blur = dotR * 2.6 * GLOW;
+            if (!reduced) {
+              var ph = Math.sin(t * 0.0016 + d.idx * 0.7);
+              a    = 0.82 + 0.18 * ph;
+              blur = blur * (0.85 + 0.15 * ((ph + 1) / 2));
+            }
+            drawDot(d.x0, d.y0, dotR, CREAM, SAGE, a, blur);
+          } else {
+            var e    = l * l;
+            var fall = fallBase * (0.55 + d.f * 0.5);
+            var x    = d.x0 + d.dx * spacing * 1.4 * l + (reduced ? 0 : Math.sin(t * 0.001 + d.idx) * 2 * l);
+            var y    = d.y0 + e * fall;
+            var av   = 1;
+            if (l > 0.65) av = clamp(1 - (l - 0.65) / 0.35, 0, 1);
+            av *= (1 - 0.25 * l);
+            var m    = Math.min(1, l / 0.22);
+            var core = mix(CREAM, TERRA, m), glow = mix(SAGE, TERRA, m);
+            var rr   = dotR * (1 - 0.25 * l);
+            drawDot(x, y, rr, core, glow, av, dotR * 2.4 * GLOW * (1 - 0.3 * l));
+
+            if (SPARKS && !reduced && l > 0.12 && l < 0.95) {
+              for (var s = 0; s < 2; s++) {
+                var sl = l + (s ? 0.16 : 0.07);
+                var sy = d.y0 + sl * sl * fall * 1.05;
+                var sx = x + (s ? d.sx1 : d.sx0) * spacing * 0.7;
+                drawDot(sx, sy, dotR * 0.42, TERRA, TERRA, av * 0.45, dotR * 1.2 * GLOW);
+              }
+            }
+          }
+        }
+
+        ctx.globalCompositeOperation = 'source-over';
+      }
+
+      function loop(now) {
+        var t  = now || 0;
+        var sh = secH || vh || 1;
+        var p  = clamp(sc.scrollTop / sh, 0, 6);
+        var target = survAt(p);
+        if (p > 5.5 && mode === 'recovery') target = 49;
+
+        var k = reduced ? 1 : 0.12;
+        cur += (target - cur) * k;
+        if (Math.abs(target - cur) < 0.05) cur = target;
+
+        if (num) num.textContent = Math.round(cur);
+
+        var ci = clamp(Math.round(p), 0, 6);
+        var capTxt = caps[ci];
+        if (ci === 6) capTxt = (mode === 'recovery') ? 'still within reach' : 'made it back';
+        if (cap && cap.textContent !== capTxt) cap.textContent = capTxt;
+
+        var numOp = clamp((p - 0.55) / 0.4, 0, 1);
+        if (numLayer) numLayer.style.opacity = numOp;
+        cv.style.opacity = numOp;
+
+        var chOp = clamp((p - 5.4) / 0.5, 0, 1);
+        var pe   = chOp > 0.5 ? 'auto' : 'none';
+        if (toggle) { toggle.style.opacity = chOp; toggle.style.pointerEvents = pe; }
+        if (cta)    { cta.style.opacity    = chOp; cta.style.pointerEvents    = pe; }
+
+        for (var i = 0; i < proseEls.length; i++) {
+          var el = proseEls[i], si = +el.getAttribute('data-section');
+          var op = clamp(1 - Math.abs(p - si) * 1.5, 0, 1);
+          el.style.opacity   = op;
+          el.style.transform = 'translateY(' + ((si - p) * 22) + 'px)';
+        }
+
+        draw(cur, t);
+        requestAnimationFrame(loop);
+      }
+
+      window.addEventListener('resize', resize);
+      resize();
+      applyToggle();
+      requestAnimationFrame(loop);
+
+    } catch (e) {
+      console.error('Leak animation error:', e);
+    }
+  }
+
+  requestAnimationFrame(boot);
+
+
+  // ─── Capture sheet ─────────────────────────────────────────────────────────
+  var ctaBtn   = byId('leak-cta-btn');
+  var overlay  = byId('capture-overlay');
+  var closeBtn = byId('capture-close');
+  var form     = byId('capture-form');
+  var formErr  = byId('form-error');
+
+  function openSheet() {
+    overlay.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    var first = form.querySelector('input[type="text"]');
+    if (first) setTimeout(function() { first.focus(); }, 300);
+  }
+
+  function closeSheet() {
+    overlay.classList.remove('open');
+    document.body.style.overflow = '';
+  }
+
+  function showError(msg) {
+    formErr.textContent = msg;
+    formErr.classList.add('visible');
+  }
+
+  function clearErrors() {
+    formErr.textContent = '';
+    formErr.classList.remove('visible');
+    var inputs = form.querySelectorAll('input');
+    for (var i = 0; i < inputs.length; i++) inputs[i].classList.remove('field-error');
+  }
+
+  if (ctaBtn)   ctaBtn.addEventListener('click',   openSheet);
+  if (closeBtn) closeBtn.addEventListener('click',  closeSheet);
+
+  overlay.addEventListener('click', function(e) {
+    if (e.target === overlay) closeSheet();
+  });
+
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeSheet();
+  });
+
+  form.addEventListener('submit', function(e) {
+    e.preventDefault();
+    clearErrors();
+
+    var fd         = new FormData(form);
+    var first_name = (fd.get('first_name') || '').trim();
+    var last_name  = (fd.get('last_name')  || '').trim();
+    var email      = (fd.get('email')      || '').trim();
+    var phone      = (fd.get('phone')      || '').trim();
+    var consent    = !!fd.get('sms_consent');
+
+    // Client validation — consent is a hard gate
+    if (!first_name) { form.querySelector('[name="first_name"]').classList.add('field-error'); return showError('Please enter your first name.'); }
+    if (!last_name)  { form.querySelector('[name="last_name"]').classList.add('field-error');  return showError('Please enter your last name.'); }
+    if (!email || !email.includes('@')) { form.querySelector('[name="email"]').classList.add('field-error'); return showError('Please enter a valid email address.'); }
+    if (!phone)      { form.querySelector('[name="phone"]').classList.add('field-error');  return showError('Please enter your phone number.'); }
+    if (!consent)    { return showError('Please check the consent box to continue.'); }
+
+    var btn = form.querySelector('.capture-submit');
+    btn.disabled    = true;
+    btn.textContent = 'Sending…';
+
+    var utms = getUTMs();
+    var payload = {
+      first_name:        first_name,
+      last_name:         last_name,
+      email:             email,
+      phone:             phone,
+      sms_consent:       true,
+      consent_timestamp: new Date().toISOString(),
+      source:            utms.utm_source   || 'direct',
+      medium:            utms.utm_medium   || 'Lead_Magnet',
+      campaign:          utms.utm_campaign || 'The Content Leak',
+      utm_source:        utms.utm_source,
+      utm_medium:        utms.utm_medium,
+      utm_campaign:      utms.utm_campaign,
+      utm_content:       utms.utm_content,
+      utm_term:          utms.utm_term,
+      ts:                Date.now()
+    };
+
+    // Fail-open: route to /clinics regardless of server response
+    fetch('/.netlify/functions/lead-capture', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify(payload)
+    })
+    .then(function()  { routeToClinic(utms); })
+    .catch(function() { routeToClinic(utms); });
+  });
+
+})();
+</script>
+
+</body>
+</html>
